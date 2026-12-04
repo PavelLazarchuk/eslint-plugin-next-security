@@ -12,6 +12,95 @@ const settings = {
 
 ruleTester.run('require-auth-guard', rule, {
     valid: [
+        // A guard inside an IIFE, a callback or a local helper the action calls still runs.
+        {
+            code: `'use server';
+                export async function a() {
+                    await (async () => { await requireUser(); })();
+                }
+                export async function b() {
+                    await db.transaction(async () => { await requireUser(); });
+                }
+                export async function c() {
+                    const check = () => requireUser();
+                    await check();
+                }
+                export async function d() {
+                    await check();
+                    function check() { return requireUser(); }
+                }`,
+            settings,
+        },
+        // A guard reached by name, through `new`, or through a cast still runs.
+        {
+            code: `'use server';
+                export async function e() {
+                    const check = async () => requireUser();
+                    await db.transaction(check);
+                }
+                export async function f() {
+                    await new Promise(resolve => { requireUser(); resolve(1); });
+                }
+                export async function g() {
+                    await ((async () => { await requireUser(); }) as any)();
+                }`,
+            settings,
+        },
+        // A try whose catch ends the request still guards what follows.
+        {
+            code: `'use server';
+                export async function a() {
+                    try { await requireUser(); } catch (error) { redirect('/login'); }
+                    await db.del();
+                }
+                export async function b() {
+                    try { await requireUser(); } catch (error) { throw error; }
+                    await db.del();
+                }
+                export async function c() {
+                    try { await requireUser(); } finally { log(); }
+                    await db.del();
+                }`,
+            settings,
+        },
+        // An early return that does no work does not skip anything that matters.
+        {
+            code: `'use server';
+                export async function a(formData: FormData) {
+                    if (!formData.get('id')) return { error: 'missing id' };
+                    await requireUser();
+                    await db.del();
+                }`,
+            settings,
+        },
+        // requireGuardFirst follows the guard into a callback or a hoisted helper.
+        {
+            code: `'use server';
+                export async function a() {
+                    await db.transaction(async () => { await requireUser(); await db.del(); });
+                }
+                export async function b() {
+                    await check();
+                    await db.del();
+                    function check() { return requireUser(); }
+                }`,
+            settings,
+            options: [{ requireGuardFirst: true }],
+        },
+        // Aliased export of a guarded handler.
+        {
+            code: `'use server';
+                const handler = async () => { await requireUser(); };
+                export const deleteUser = handler;`,
+            settings,
+        },
+        // Aliased export of a wrapped handler.
+        {
+            code: `'use server';
+                const handler = withAuth(async () => {});
+                export const deleteUser = handler;`,
+            settings,
+        },
         // Guard called inside a file-level action.
         {
             code: `'use server';
@@ -106,6 +195,99 @@ ruleTester.run('require-auth-guard', rule, {
         },
     ],
     invalid: [
+        // An action exported through an alias is still an endpoint.
+        {
+            code: `'use server';
+                const handler = async (fd: FormData) => { await db.user.delete(fd.get('id')); };
+                export const deleteUser = handler;`,
+            settings,
+            errors: [{ messageId: 'missingGuard', data: { name: '"deleteUser"', expected } }],
+        },
+        // A guard in a closure nobody calls guards nothing.
+        {
+            code: `'use server';
+                export async function deleteUser() {
+                    const later = () => requireUser();
+                    await db.user.deleteMany();
+                }`,
+            settings,
+            errors: [{ messageId: 'missingGuard', data: { name: '"deleteUser"', expected } }],
+        },
+        // A guard returned to the caller does not run here either.
+        {
+            code: `'use server';
+                export async function deleteUser() {
+                    await db.user.deleteMany();
+                    return { retry: () => requireUser() };
+                }`,
+            settings,
+            errors: [{ messageId: 'missingGuard', data: { name: '"deleteUser"', expected } }],
+        },
+        // A catch that swallows the failure lets the request through anyway.
+        {
+            code: `'use server';
+                export async function deleteUser() {
+                    try { await requireUser(); } catch {}
+                    await db.user.deleteMany();
+                }`,
+            settings,
+            errors: [{ messageId: 'conditionalGuard', data: { name: '"deleteUser"' } }],
+        },
+        // Work behind an early return runs before the guard is reached.
+        {
+            code: `'use server';
+                export async function deleteUser(formData: FormData) {
+                    if (formData.get('x')) return db.user.deleteMany();
+                    await requireUser();
+                }`,
+            settings,
+            errors: [{ messageId: 'conditionalGuard', data: { name: '"deleteUser"' } }],
+        },
+        // Callbacks that may not run, or run later.
+        {
+            code: `'use server';
+                export async function a(ids: string[]) {
+                    await db.x().catch(() => requireUser());
+                }
+                export async function b(ids: string[]) {
+                    ids.forEach(() => requireUser());
+                    await db.del();
+                }
+                export async function c() {
+                    setTimeout(() => requireUser(), 0);
+                    await db.del();
+                }
+                export async function d({ user = requireUser() } = {}) {
+                    await db.del();
+                }`,
+            settings,
+            errors: [
+                { messageId: 'conditionalGuard', data: { name: '"a"' } },
+                { messageId: 'conditionalGuard', data: { name: '"b"' } },
+                { messageId: 'missingGuard', data: { name: '"c"', expected } },
+                { messageId: 'conditionalGuard', data: { name: '"d"' } },
+            ],
+        },
+        // A guard behind a condition only protects some requests.
+        {
+            code: `'use server';
+                export async function deleteUser(formData: FormData) {
+                    if (formData.get('admin')) await requireUser();
+                    await db.user.deleteMany();
+                }`,
+            settings,
+            errors: [{ messageId: 'conditionalGuard', data: { name: '"deleteUser"' } }],
+        },
+        {
+            code: `'use server';
+                export async function deleteUser(flag: boolean) {
+                    flag && (await requireUser());
+                    for (const x of []) await requireUser();
+                    await db.user.deleteMany();
+                }`,
+            settings,
+            errors: [{ messageId: 'conditionalGuard', data: { name: '"deleteUser"' } }],
+        },
         {
             code: `'use server';
                 async function deleteUser(formData: FormData) {

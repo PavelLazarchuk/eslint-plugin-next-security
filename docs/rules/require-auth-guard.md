@@ -47,6 +47,23 @@ A guard inside a wrapper counts, which is how most codebases actually write this
 export const deleteUser = withAuth(async (formData: FormData) => { ... });
 ```
 
+The guard has to be on the path the action actually runs. A call inside an IIFE, a callback handed to another call (`db.transaction(async tx => { await requireUser(); … })`) or a local helper the action calls by name counts. A guard in a closure that is only created — assigned and never called, or returned — does not. A guard handed to a timer or a listener (`setTimeout`, `addEventListener`, `.on`) runs later, so it does not count either. A guard that may not run is reported as running on some paths only:
+
+- behind a condition: `if`, `? :`, `&&`/`||`/`??`, a loop body, a `switch` case, a parameter default;
+- in a callback that may never be called: `.catch`, `.then(_, onRejected)`, `.forEach`, `.map`, `.filter` and the other array iterators;
+- inside a `try` whose `catch` swallows the failure — a `catch` that rethrows, returns, or calls `redirect`/`notFound`/`unauthorized`/`forbidden` is fine;
+- after an `if` that does work and returns (`if (x) return db.delete(...)`), since that work happens without the guard. An early return that only answers the client (`if (!id) return { error }`) is fine.
+
+```ts
+/* ✗ incorrect — the guard runs only when the client says so */
+export async function deleteUser(formData: FormData) {
+    if (formData.get('admin')) await requireUser();
+    await db.delete(users);
+}
+```
+
+An action exported under another name (`const handler = async () => { … }; export const deleteUser = handler;`) is checked like any other export.
+
 ## Options
 
 | Option              | Type       | Default |
@@ -70,7 +87,7 @@ A name matches wherever it comes from (`requireUser`), or you can pin it to a mo
 
 `module#name` matches only when the local name is imported from that module — including through a namespace import (`import * as auth`, then `auth.verifySession()`). `module#*` accepts any export of it.
 
-`requireGuardFirst` additionally reports a guard that runs after other work, so an action cannot query the database and then check permissions. Reading the action's own parameters (`formData.get(...)`) and `console` calls are not counted as work. It is off by default: the ordering heuristic is the part most likely to argue with a codebase that reads a request ID or opens a transaction before authorizing.
+`requireGuardFirst` additionally reports a guard that runs after other work, so an action cannot query the database and then check permissions. Order follows execution, not source position: a guard inside `db.transaction(async () => …)` or in a helper declared at the bottom and called first counts as running first. Reading the action's own parameters (`formData.get(...)`) and `console` calls are not counted as work. It is off by default: the ordering heuristic is the part most likely to argue with a codebase that reads a request ID or opens a transaction before authorizing.
 
 `ignoreNames` excuses actions by name — for a genuinely public endpoint such as a health check.
 

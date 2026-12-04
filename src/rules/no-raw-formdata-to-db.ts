@@ -20,6 +20,12 @@ const DEFAULT_TRANSFORMS = [
     'Object.values',
     'Array.from',
     'structuredClone',
+    'String',
+    'Number',
+    'Boolean',
+    'JSON.parse',
+    'decodeURIComponent',
+    'decodeURI',
 ];
 
 function looksLikeFormData(value: string): boolean {

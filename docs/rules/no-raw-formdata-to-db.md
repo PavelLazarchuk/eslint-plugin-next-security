@@ -38,15 +38,15 @@ The taint is followed through assignments, object and array literals, template s
 
 ## Options
 
-| Option       | Type       | Default                                                                                      |
-| ------------ | ---------- | -------------------------------------------------------------------------------------------- |
-| `dataLayer`  | `string[]` | `[]`                                                                                         |
-| `typed`      | `boolean`  | `false`                                                                                      |
-| `transforms` | `string[]` | `['Object.fromEntries', 'Object.entries', 'Object.values', 'Array.from', 'structuredClone']` |
+| Option       | Type       | Default                                                                                                                                                                      |
+| ------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dataLayer`  | `string[]` | `[]`                                                                                                                                                                         |
+| `typed`      | `boolean`  | `false`                                                                                                                                                                      |
+| `transforms` | `string[]` | `['Object.fromEntries', 'Object.entries', 'Object.values', 'Array.from', 'structuredClone', 'String', 'Number', 'Boolean', 'JSON.parse', 'decodeURIComponent', 'decodeURI']` |
 
 With `dataLayer` empty the rule does not run: it is what tells the rule which calls reach the database. It is normally set in `settings['next-security']`.
 
-`transforms` are the calls a tainted value passes through unchanged. Anything not listed ends the trace.
+`transforms` are the calls a tainted value passes through unchanged. Anything not listed ends the trace. Coercions such as `String(formData.get('name'))` are on the list on purpose: they change the type, not whether the value was checked. Methods called on the value itself (`.trim()`, `.toLowerCase()`, `.toString()`) never end the trace. Passing your own `transforms` replaces the defaults, so include them if you still want them.
 
 `typed` reads the real type of each parameter off the TypeScript checker instead of guessing, and needs a type-aware parser setup (`parserOptions.projectService` or `project`). Without it — the default — a parameter counts as request input when its name looks like form data (`formData`, `form_data`) or when it is used through the `FormData` API (`.get`, `.getAll`, `.entries`, …). If type information turns out to be unavailable, the rule falls back to that heuristic rather than going quiet.
 

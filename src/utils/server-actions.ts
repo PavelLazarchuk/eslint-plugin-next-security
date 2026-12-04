@@ -48,7 +48,10 @@ function actionFunction(expression: unknown): FunctionNode | null {
     return null;
 }
 
-function localBinding(ast: AstNode, name: string): FunctionNode | null {
+function localBinding(ast: AstNode, name: string, seen = new Set<string>()): FunctionNode | null {
+    if (seen.has(name)) return null;
+    seen.add(name);
+
     for (const statement of ast.body as AstNode[]) {
         if (isType(statement, 'FunctionDeclaration') && identifierName(statement.id) === name)
             return statement;
@@ -58,14 +61,20 @@ function localBinding(ast: AstNode, name: string): FunctionNode | null {
         for (const declarator of statement.declarations as AstNode[]) {
             if (identifierName(declarator.id) !== name) continue;
 
-            const fn = actionFunction(declarator.init);
+            const fn = actionFunction(declarator.init) ?? aliased(ast, declarator.init, seen);
             if (fn !== null) return fn;
         }
     }
     return null;
 }
 
-function fromDeclaration(declaration: unknown, out: ExportedFunction[]): void {
+function aliased(ast: AstNode, init: unknown, seen?: Set<string>): FunctionNode | null {
+    const alias = identifierName(unwrapExpression(isNode(init) ? init : null));
+
+    return alias === null ? null : localBinding(ast, alias, seen);
+}
+
+function fromDeclaration(ast: AstNode, declaration: unknown, out: ExportedFunction[]): void {
     if (isType(declaration, 'FunctionDeclaration')) {
         out.push({ node: declaration, name: identifierName(declaration.id) });
         return;
@@ -73,7 +82,7 @@ function fromDeclaration(declaration: unknown, out: ExportedFunction[]): void {
     if (!isType(declaration, 'VariableDeclaration')) return;
 
     for (const declarator of declaration.declarations as AstNode[]) {
-        const fn = actionFunction(declarator.init);
+        const fn = actionFunction(declarator.init) ?? aliased(ast, declarator.init);
         if (fn !== null) out.push({ node: fn, name: identifierName(declarator.id) });
     }
 }
@@ -95,7 +104,7 @@ export function collectExportedFunctions(ast: AstNode): ExportedFunction[] {
         if (!isType(statement, 'ExportNamedDeclaration')) continue;
 
         if (isNode(statement.declaration)) {
-            fromDeclaration(statement.declaration, out);
+            fromDeclaration(ast, statement.declaration, out);
             continue;
         }
 

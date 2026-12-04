@@ -114,6 +114,34 @@ ruleTester.run('no-raw-formdata-to-db', rule, {
         },
     ],
     invalid: [
+        // Coercions and decoders change the type, not the trust.
+        ...[
+            "String(formData.get('name'))",
+            "Number(formData.get('age'))",
+            "Boolean(formData.get('admin'))",
+            "JSON.parse(formData.get('payload') as string)",
+            "decodeURIComponent(formData.get('name') as string)",
+            "formData.get('name')?.toString().trim().toLowerCase()",
+        ].map(value => ({
+            code: `'use server';
+                import { db } from '@/db';
+                export async function create(formData: FormData) {
+                    await db.insert(users).values({ value: ${value} });
+                }`,
+            settings,
+            errors: [{ messageId: 'rawFormData' as const }],
+        })),
+        // The same for a file-level action exported through an alias.
+        {
+            code: `'use server';
+                import { db } from '@/db';
+                const handler = async (formData: FormData) => {
+                    await db.user.delete({ where: { id: formData.get('id') } });
+                };
+                export const deleteUser = handler;`,
+            settings,
+            errors: [{ messageId: 'rawFormData' }],
+        },
         {
             code: `'use server';
                 import { db } from '@/db';
